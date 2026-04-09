@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>마블 레이스 추첨기</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --panel: #121a2b;
+      --text: #eaf0ff;
+      --muted: #9da9c9;
+      --accent: #7c9bff;
+      --ok: #39d98a;
+      --warn: #ffd166;
+      --peg: #6fe7ff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at 50% 0%, #1d2a4a 0%, var(--bg) 45%);
+      color: var(--text);
+      font-family: "Pretendard", "Noto Sans KR", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+
+    .app {
+      width: min(980px, 100%);
+      display: grid;
+      gap: 12px;
+    }
+
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: color-mix(in srgb, var(--panel) 85%, black 15%);
+      border: 1px solid #2b3a63;
+      border-radius: 12px;
+      padding: 12px 14px;
+      flex-wrap: wrap;
+    }
+
+    .title h1 {
+      margin: 0;
+      font-size: clamp(18px, 2.5vw, 26px);
+    }
+
+    .title p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      border: 0;
+      border-radius: 9px;
+      padding: 9px 14px;
+      color: #fff;
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    button#startBtn { background: linear-gradient(180deg, #5981ff, var(--accent)); }
+    button#resetBtn { background: #384563; }
+
+    .arena {
+      position: relative;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid #2b3a63;
+      background: #060a12;
+    }
+
+    #status {
+      position: absolute;
+      left: 12px;
+      top: 12px;
+      z-index: 2;
+      background: rgb(5 8 14 / 74%);
+      border: 1px solid #2d4a6f;
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 14px;
+    }
+
+    #winner {
+      color: var(--ok);
+      font-weight: 800;
+      margin-top: 4px;
+      font-size: 15px;
+    }
+
+    canvas { display: block; width: 100%; height: auto; }
+
+    .footer {
+      color: var(--muted);
+      font-size: 13px;
+      text-align: right;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+</head>
+<body>
+  <main class="app">
+    <section class="top">
+      <div class="title">
+        <h1>🎯 마블 레이스 추첨기</h1>
+        <p>핀볼처럼 떨어진 공 중 가장 먼저 결승선에 닿는 참가자가 당첨!</p>
+      </div>
+      <div class="controls">
+        <button id="startBtn">레이스 시작</button>
+        <button id="resetBtn">다시 섞기</button>
+      </div>
+    </section>
+
+    <section class="arena" id="arena">
+      <div id="status">
+        <div id="hint">대기 중</div>
+        <div id="winner">아직 우승자 없음</div>
+      </div>
+    </section>
+
+    <div class="footer">이름 배열만 바꾸면 바로 다른 추첨에도 사용 가능</div>
+  </main>
+
+  <script>
+    const participants = [
+      "수운", "원자몽", "호물", "베리해피", "피아노핑",
+      "돈앤돈", "구름택시", "박톰일론", "다이리치", "삼선"
+    ];
+
+    const palette = [
+      "#ff6b6b", "#ffd166", "#a0ff76", "#4cd4ff", "#8a7dff",
+      "#f48cff", "#f97316", "#2dd4bf", "#60a5fa", "#fb7185"
+    ];
+
+    const {
+      Engine, Render, Runner, Bodies, Composite, Events,
+      Body, Vector, Mouse, MouseConstraint
+    } = Matter;
+
+    const WIDTH = 920;
+    const HEIGHT = 1000;
+    const engine = Engine.create({ gravity: { x: 0, y: 1 } });
+    const arena = document.getElementById("arena");
+    const hint = document.getElementById("hint");
+    const winnerEl = document.getElementById("winner");
+
+    const render = Render.create({
+      element: arena,
+      engine,
+      options: {
+        width: WIDTH,
+        height: HEIGHT,
+        wireframes: false,
+        background: "#050911",
+        pixelRatio: window.devicePixelRatio || 1
+      }
+    });
+
+    const world = engine.world;
+    let balls = [];
+    let started = false;
+    let finished = false;
+
+    const lanesY = HEIGHT - 80;
+
+    function addCourse() {
+      const pegs = [];
+      const rows = 10;
+      const cols = 10;
+      const spacingX = 80;
+      const spacingY = 72;
+      const startX = 100;
+      const startY = 190;
+
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          const offset = row % 2 ? spacingX / 2 : 0;
+          const x = startX + col * spacingX + offset;
+          const y = startY + row * spacingY;
+
+          if (x < 35 || x > WIDTH - 35) continue;
+
+          pegs.push(Bodies.circle(x, y, 8, {
+            isStatic: true,
+            restitution: 0.8,
+            render: { fillStyle: "#6fe7ff" }
+          }));
+        }
+      }
+
+      const walls = [
+        Bodies.rectangle(WIDTH / 2, HEIGHT + 30, WIDTH + 30, 60, { isStatic: true }),
+        Bodies.rectangle(-20, HEIGHT / 2, 40, HEIGHT, { isStatic: true }),
+        Bodies.rectangle(WIDTH + 20, HEIGHT / 2, 40, HEIGHT, { isStatic: true }),
+        Bodies.rectangle(WIDTH / 2 - 180, 840, 420, 22, {
+          isStatic: true,
+          angle: Math.PI / 5.5,
+          render: { fillStyle: "#ffffff" }
+        }),
+        Bodies.rectangle(WIDTH / 2 + 180, 840, 420, 22, {
+          isStatic: true,
+          angle: -Math.PI / 5.5,
+          render: { fillStyle: "#ffffff" }
+        }),
+        Bodies.rectangle(WIDTH / 2, lanesY + 12, WIDTH - 100, 12, {
+          isStatic: true,
+          isSensor: true,
+          label: "finishLine",
+          render: { fillStyle: "#39d98a" }
+        })
+      ];
+
+      Composite.add(world, [...pegs, ...walls]);
+    }
+
+    function spawnBalls() {
+      balls = participants.map((name, index) => {
+        const x = WIDTH / 2 - 100 + Math.random() * 200;
+        const y = -index * 58 - 40;
+        const ball = Bodies.circle(x, y, 16, {
+          restitution: 0.78,
+          friction: 0.002,
+          frictionAir: 0.004,
+          density: 0.0015,
+          render: { fillStyle: palette[index % palette.length] }
+        });
+        ball.playerName = name;
+        ball.raceDone = false;
+        ball.dropDelay = index * 12;
+        return ball;
+      });
+
+      Composite.add(world, balls);
+
+      balls.forEach((ball) => {
+        Body.setStatic(ball, true);
+      });
+    }
+
+    function startRace() {
+      if (started) return;
+      started = true;
+      finished = false;
+      hint.textContent = "레이스 진행 중...";
+      winnerEl.textContent = "아직 우승자 없음";
+
+      let tick = 0;
+      const unfreeze = Events.on(engine, "beforeUpdate", () => {
+        tick++;
+        balls.forEach((ball) => {
+          if (tick >= ball.dropDelay && ball.isStatic) {
+            Body.setStatic(ball, false);
+            const push = Vector.create((Math.random() - 0.5) * 0.0015, 0);
+            Body.applyForce(ball, ball.position, push);
+          }
+        });
+
+        const allReleased = balls.every((b) => !b.isStatic);
+        if (allReleased) {
+          Matter.Events.off(engine, "beforeUpdate", unfreeze);
+        }
+      });
+    }
+
+    function resetRace() {
+      Composite.clear(world, false);
+      started = false;
+      finished = false;
+      hint.textContent = "대기 중";
+      winnerEl.textContent = "아직 우승자 없음";
+      addCourse();
+      spawnBalls();
+    }
+
+    Events.on(engine, "collisionStart", (event) => {
+      if (finished) return;
+      for (const pair of event.pairs) {
+        const a = pair.bodyA;
+        const b = pair.bodyB;
+        const isFinishA = a.label === "finishLine";
+        const isFinishB = b.label === "finishLine";
+
+        if (isFinishA || isFinishB) {
+          const ball = isFinishA ? b : a;
+          if (!ball.playerName || ball.raceDone) continue;
+          ball.raceDone = true;
+
+          finished = true;
+          hint.textContent = "🏁 레이스 종료";
+          winnerEl.textContent = `우승: ${ball.playerName}`;
+
+          balls.forEach((marble) => {
+            if (marble !== ball) Body.setVelocity(marble, { x: 0, y: 0 });
+          });
+          break;
+        }
+      }
+    });
+
+    Events.on(render, "afterRender", () => {
+      const ctx = render.context;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (const ball of balls) {
+        ctx.font = "12px sans-serif";
+        ctx.fillStyle = "#fff";
+        ctx.shadowColor = "#000";
+        ctx.shadowBlur = 5;
+        ctx.fillText(ball.playerName, ball.position.x, ball.position.y - 20);
+      }
+      ctx.shadowBlur = 0;
+    });
+
+    // 마우스로 공을 드래그해보며 재미 요소 추가 (레이스 전에만 권장)
+    const mouse = Mouse.create(render.canvas);
+    const mouseConstraint = MouseConstraint.create(engine, {
+      mouse,
+      constraint: { stiffness: 0.1, render: { visible: false } }
+    });
+    Composite.add(world, mouseConstraint);
+
+    document.getElementById("startBtn").addEventListener("click", startRace);
+    document.getElementById("resetBtn").addEventListener("click", resetRace);
+
+    resetRace();
+    Render.run(render);
+    const runner = Runner.create();
+    Runner.run(runner, engine);
+  </script>
+</body>
+</html>
